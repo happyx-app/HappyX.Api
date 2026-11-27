@@ -110,7 +110,7 @@ func TestReportAudience(t *testing.T) {
 	for _, u := range []string{user1, user2, user3} {
 		mustJoin(t, svc, guildA, u)
 	}
-	if _, err := svc.SetMyVacation(ctx, domain.Viewer{DiscordID: user3}, day("2026-11-16"), day("2026-11-20")); err != nil {
+	if _, err := svc.AddMyVacation(ctx, domain.Viewer{DiscordID: user3}, everywhere("2026-11-16", "2026-11-20")); err != nil {
 		t.Fatal(err)
 	}
 	r, err := svc.Report(ctx, guildA, day("2026-11-09"), day("2026-11-15"))

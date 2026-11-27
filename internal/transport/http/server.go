@@ -57,7 +57,6 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /v1/guilds/{guildID}/members/{userID}/mood", s.recordMood)
 	api.HandleFunc("GET /v1/guilds/{guildID}/members/{userID}/moods", s.memberMoods)
 	api.HandleFunc("GET /v1/guilds/{guildID}/members/{userID}/vacations", s.memberVacations)
-	api.HandleFunc("PUT /v1/guilds/{guildID}/members/{userID}/vacation", s.setMemberVacation)
 	api.HandleFunc("DELETE /v1/guilds/{guildID}/members/{userID}/vacations", s.endMemberVacations)
 	api.HandleFunc("GET /v1/vacation-notices", s.vacationNotices)
 	api.HandleFunc("DELETE /v1/vacation-notices/{id}", s.doneVacationNotice)
@@ -84,6 +83,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /v1/guilds/{guildID}/channel-posts/{kind}", s.putChannelPost)
 	api.HandleFunc("DELETE /v1/guilds/{guildID}/channel-posts/{kind}", s.deleteChannelPost)
 	api.HandleFunc("GET /v1/users/{userID}/guilds", s.userGuilds)
+	api.HandleFunc("GET /v1/users/{userID}/vacations", s.userVacations)
+	api.HandleFunc("POST /v1/users/{userID}/vacations", s.addUserVacation)
+	api.HandleFunc("PUT /v1/users/{userID}/vacations/{id}", s.changeUserVacation)
+	api.HandleFunc("DELETE /v1/users/{userID}/vacations/{id}", s.deleteUserVacation)
 	mux.Handle("/v1/", s.requireKey(api))
 	if s.web != nil {
 		s.webRoutes(mux)

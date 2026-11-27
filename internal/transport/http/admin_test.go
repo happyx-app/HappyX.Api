@@ -35,7 +35,7 @@ func newAdminServers(t *testing.T, now usecase.Clock) (api, admin *httptest.Serv
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(context.Background(), `TRUNCATE guilds, guild_removals, guild_deletions, members, mood_entries, dispatches, kudos, game_rounds, game_answers, game_guesses RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := pool.Exec(context.Background(), `TRUNCATE guilds, guild_removals, guild_deletions, members, mood_entries, dispatches, kudos, game_rounds, game_answers, game_guesses, vacations RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

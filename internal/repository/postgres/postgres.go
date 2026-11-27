@@ -534,7 +534,8 @@ func (r *MoodRepo) Streaks(ctx context.Context, guildID string, workingDays doma
 				WHERE ($4::int >> EXTRACT(DOW FROM d)::int) & 1 = 1
 				  AND NOT EXISTS (SELECT 1 FROM mood_entries e WHERE e.member_id = m.id AND e.day = d::date)
 				  AND NOT EXISTS (SELECT 1 FROM vacations v
-				                  WHERE v.user_discord_id = m.discord_id AND (v.guild_id IS NULL OR v.guild_id = g.id)
+				                  WHERE v.user_discord_id = m.discord_id
+				                    AND (v.everywhere OR EXISTS (SELECT 1 FROM vacation_guilds w WHERE w.vacation_id = v.id AND w.guild_id = g.id))
 				                    AND d::date BETWEEN v.starts_on AND v.ends_on)
 				ORDER BY d DESC LIMIT 1
 			), $2::date - 1) AS missed
