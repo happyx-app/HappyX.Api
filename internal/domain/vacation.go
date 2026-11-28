@@ -33,7 +33,10 @@ type Vacation struct {
 	// Username and DisplayName are the member's, filled in when listing a server's vacations.
 	Username    string
 	DisplayName string
-	CreatedAt   time.Time
+	// NoticeChanged is set on a pending notice when the admin changed one the person was already
+	// told about.
+	NoticeChanged bool
+	CreatedAt     time.Time
 }
 
 // VacationGuild is one of the servers a vacation applies in.

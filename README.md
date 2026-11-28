@@ -261,10 +261,11 @@ haven't ended. Each applies in every server they are in, also ones they join lat
 or only in the servers they pick. It can carry a `note` (up to 80 characters) that only the admins
 of those servers see. Someone with **manage** on a server can set one for a member there, in case
 they forgot: it applies in that server only, the bot tells the member by DM, and the member can
-remove it but not change it. Up to 10 per member and server of those. Both kinds apply together.
+remove it but not change it. Admins can set up to 10 per member in each server. Both kinds apply
+together.
 
 Two vacations of the same kind can't share a day and a server: adding or changing one that would
-answers 409 with `overlaps`, the one it clashes with, and nothing is saved. A person's own and one
+clash gets a 409 with `overlaps`, the one it clashes with, and nothing is saved. A person's own and one
 an admin set may overlap. A person's writes are serialized, so the limit and the overlap hold
 under concurrent requests.
 
@@ -357,7 +358,7 @@ reported (see `PUT .../dispatches/{kind}/{period}`), so older surveys don't skew
 | DELETE | `/v1/guilds/{guildID}/members/{userID}` | | opt out; `?left=true` when they left the server, which also ends their dashboard access |
 | GET | `/v1/guilds/{guildID}/members/{userID}/vacations` | | the vacations that apply to the member in the server and haven't ended, by first day, as in `/v1/users/{userID}/vacations`. See «Vacations» |
 | DELETE | `/v1/guilds/{guildID}/members/{userID}/vacations` | | `/happyx resume`: the vacations that cover today in this server (the member's own and the ones set for them here) end yesterday, so today's survey reaches them; one starting today is removed. Once today's survey has gone out, they end today instead, since it no longer reaches them (one starting today stays as a single day). Days already gone stay vacation; later ones stay. An own vacation for several servers ends in all of them. 200 with the ones it ended, as they were (empty if none) |
-| GET | `/v1/vacation-notices` | | vacations an admin set (or changed) from the dashboard that the bot has to tell the member about by DM: `[{id, discord_guild_id, discord_user_id, set_by_discord_user_id, from, to}]`, at most 100 |
+| GET | `/v1/vacation-notices` | | vacations an admin set (or changed) from the dashboard that the bot has to tell the member about by DM: `[{id, discord_guild_id, discord_user_id, set_by_discord_user_id, from, to, changed}]` (`changed`: the admin changed one the member was already told about), at most 100 |
 | DELETE | `/v1/vacation-notices/{id}` | | the bot told the member (or couldn't: DMs closed). 204; 404 if it wasn't pending |
 | GET | `/v1/guilds/{guildID}/members/{userID}/access` | | `{level}`: `none`, `view`, `manage` or `owner`, for the bot's admin commands. `?discord_admin=true` when Discord says they own the server or are an Administrator |
 | PUT | `/v1/guilds/{guildID}/roles` | `roles`: `[{id, name, color, position}]` | replaces the server's roles; grants to roles that are gone are dropped. 204 |

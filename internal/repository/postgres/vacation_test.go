@@ -148,7 +148,7 @@ func TestVacations(t *testing.T) {
 		t.Fatalf("guild B sees its own and the note: %+v", gv.Vacations)
 	}
 	notices, err := svc.VacationNotices(ctx)
-	if err != nil || len(notices) != 1 || notices[0].UserDiscordID != user2 || notices[0].SetByDiscordID != admin || notices[0].Guilds[0].DiscordID != guildA {
+	if err != nil || len(notices) != 1 || notices[0].UserDiscordID != user2 || notices[0].SetByDiscordID != admin || notices[0].Guilds[0].DiscordID != guildA || notices[0].NoticeChanged {
 		t.Fatalf("notices: %+v %v", notices, err)
 	}
 	if err := svc.DoneVacationNotice(ctx, notices[0].ID); err != nil {
@@ -161,8 +161,11 @@ func TestVacations(t *testing.T) {
 	if _, err := svc.ChangeGuildVacation(ctx, owner, guildA, set.ID, day("2026-11-06"), day("2026-11-09")); err != nil {
 		t.Fatal(err)
 	}
-	if notices, _ := svc.VacationNotices(ctx); len(notices) != 1 || !notices[0].To.Equal(day("2026-11-09")) {
+	if notices, _ := svc.VacationNotices(ctx); len(notices) != 1 || !notices[0].To.Equal(day("2026-11-09")) || !notices[0].NoticeChanged {
 		t.Fatalf("notice after a change: %+v", notices)
+	}
+	if err := svc.DoneVacationNotice(ctx, notices[0].ID); err != nil {
+		t.Fatal(err)
 	}
 	// Admins can't change or remove someone's own vacation, nor one set in another server.
 	if err := svc.DeleteGuildVacation(ctx, owner, guildA, first.ID); !errors.Is(err, domain.ErrNotFound) {

@@ -246,6 +246,8 @@ func (r *VacationRepo) Change(ctx context.Context, v domain.Vacation, notify boo
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE vacations SET everywhere = $2, starts_on = $3, ends_on = $4, note = $5, set_by_discord_id = $6,
+				-- Told about it already: the next notice says it changed.
+				notify_changed = CASE WHEN $7 THEN notify_changed OR NOT notify_pending ELSE notify_changed END,
 				notify_pending = notify_pending OR $7
 			WHERE id = $1`, v.ID, v.Everywhere, v.From, v.To, v.Note, v.SetByDiscordID, notify)
 		if err != nil {
@@ -358,10 +360,16 @@ func (r *VacationRepo) ForGuild(ctx context.Context, guildID string, since time.
 }
 
 func (r *VacationRepo) PendingNotices(ctx context.Context) ([]domain.Vacation, error) {
-	vs, err := r.list(ctx, r.db, `SELECT `+vacationCols+` FROM vacations v
+	rows, err := r.db.Query(ctx, `SELECT `+vacationCols+`, v.notify_changed FROM vacations v
 		WHERE v.notify_pending AND v.by_admin AND NOT v.archived
 		AND EXISTS (SELECT 1 FROM vacation_guilds vg JOIN guilds g ON g.id = vg.guild_id WHERE vg.vacation_id = v.id AND g.active)
 		ORDER BY v.id LIMIT 100`)
+	vs, err := collect(rows, err, func(row pgx.Row) (domain.Vacation, error) {
+		var changed bool
+		v, err := scanVacation(row, &changed)
+		v.NoticeChanged = changed
+		return v, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +377,7 @@ func (r *VacationRepo) PendingNotices(ctx context.Context) ([]domain.Vacation, e
 }
 
 func (r *VacationRepo) DoneNotice(ctx context.Context, id int64) error {
-	tag, err := r.db.Exec(ctx, `UPDATE vacations SET notify_pending = FALSE WHERE id = $1 AND notify_pending`, id)
+	tag, err := r.db.Exec(ctx, `UPDATE vacations SET notify_pending = FALSE, notify_changed = FALSE WHERE id = $1 AND notify_pending`, id)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ WHERE NOT v.archived AND EXISTS (
     WHERE w.user_discord_id = v.user_discord_id AND NOT w.archived AND w.id > v.id
       AND w.guild_id IS NOT DISTINCT FROM v.guild_id);
 DROP TABLE vacation_guilds;
+ALTER TABLE vacations DROP COLUMN notify_changed;
 ALTER TABLE vacations DROP COLUMN note;
 ALTER TABLE vacations DROP COLUMN by_admin;
 ALTER TABLE vacations DROP COLUMN everywhere;

@@ -5,6 +5,9 @@
 ALTER TABLE vacations ADD COLUMN everywhere BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE vacations ADD COLUMN by_admin BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE vacations ADD COLUMN note TEXT NOT NULL DEFAULT '' CHECK (char_length(note) <= 80);
+-- notify_changed: the pending notice is about an admin changing one the person was already told
+-- about, not setting a new one.
+ALTER TABLE vacations ADD COLUMN notify_changed BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE vacation_guilds (
     vacation_id BIGINT NOT NULL REFERENCES vacations(id) ON DELETE CASCADE,

@@ -208,13 +208,15 @@ func (s *Server) vacationNotices(w http.ResponseWriter, r *http.Request) {
 		SetByID string `json:"set_by_discord_user_id"`
 		From    string `json:"from"`
 		To      string `json:"to"`
+		// Changed: the admin changed one the person was already told about.
+		Changed bool `json:"changed"`
 	}
 	out := make([]noticeDTO, 0, len(vs))
 	for _, v := range vs {
 		if len(v.Guilds) != 1 { // an admin's is always in their one server
 			continue
 		}
-		out = append(out, noticeDTO{v.ID, v.Guilds[0].DiscordID, v.UserDiscordID, v.SetByDiscordID, v.From.Format(dateLayout), v.To.Format(dateLayout)})
+		out = append(out, noticeDTO{v.ID, v.Guilds[0].DiscordID, v.UserDiscordID, v.SetByDiscordID, v.From.Format(dateLayout), v.To.Format(dateLayout), v.NoticeChanged})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
