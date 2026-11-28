@@ -841,7 +841,7 @@ func (s *Service) Evolution(ctx context.Context, v domain.Viewer, from, to time.
 		}
 		off := domain.Vacations{}
 		for _, vac := range vacs {
-			if vac.GuildDiscordID == "" || vac.GuildDiscordID == id {
+			if vac.AppliesIn(id) {
 				off = append(off, vac)
 			}
 		}

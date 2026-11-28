@@ -52,18 +52,20 @@ func TestVacationRoutes(t *testing.T) {
 
 	m := newWebClient(t)
 	login(t, srv, m, "member")
-	if _, out := get(t, m, srv.URL+"/web/me/vacations"); out["own"] != nil || len(out["set_by_admins"].([]any)) != 0 {
+	if _, out := get(t, m, srv.URL+"/web/me/vacations"); len(out["vacations"].([]any)) != 0 || len(out["guilds"].([]any)) != 1 || out["max"] != float64(10) {
 		t.Fatalf("no vacations yet: %v", out)
 	}
-	if code, _ := send(t, m, "PUT", srv.URL+"/web/me/vacation", "text/plain", `{"from":"2026-10-22","to":"2026-10-23"}`); code != 415 {
+	if code, _ := send(t, m, "POST", srv.URL+"/web/me/vacations", "text/plain", `{"from":"2026-10-22","to":"2026-10-23","everywhere":true}`); code != 415 {
 		t.Fatalf("vacation without JSON: %d", code)
 	}
-	if code, out := send(t, m, "PUT", srv.URL+"/web/me/vacation", "application/json", `{"from":"2026-10-22","to":"22/10"}`); code != 400 {
+	if code, out := send(t, m, "POST", srv.URL+"/web/me/vacations", "application/json", `{"from":"2026-10-22","to":"22/10","everywhere":true}`); code != 400 {
 		t.Fatalf("bad date: %d %v", code, out)
 	}
-	if code, out := send(t, m, "PUT", srv.URL+"/web/me/vacation", "application/json", `{"from":"2026-10-22","to":"2026-10-23"}`); code != 200 || out["to"] != "2026-10-23" || out["set_by_admin"] != false {
-		t.Fatalf("set own: %d %v", code, out)
+	code, mine := send(t, m, "POST", srv.URL+"/web/me/vacations", "application/json", `{"from":"2026-10-22","to":"2026-10-23","everywhere":true,"note":"¡Vacaciones!"}`)
+	if code != 201 || mine["to"] != "2026-10-23" || mine["set_by_admin"] != false || mine["everywhere"] != true || mine["note"] != "¡Vacaciones!" {
+		t.Fatalf("add own: %d %v", code, mine)
 	}
+	mineID := jsonNumber(mine["id"])
 	if got := surveyed(); got != other {
 		t.Fatalf("survey on vacation: %s", got)
 	}
@@ -76,11 +78,25 @@ func TestVacationRoutes(t *testing.T) {
 			t.Fatalf("%s: %d", q, code)
 		}
 	}
-	if code, out := doList(t, srv, "GET", "/v1/guilds/"+guildA+"/members/"+memberID+"/vacations", ""); code != 200 || len(out) != 1 || out[0]["from"] != "2026-10-22" {
+	// A second one in guild A only; one overlapping it is refused with the one it overlaps.
+	if code, out := send(t, m, "POST", srv.URL+"/web/me/vacations", "application/json", `{"from":"2026-11-02","to":"2026-11-06","discord_guild_ids":["`+guildA+`"]}`); code != 201 || out["everywhere"] != false || len(out["guilds"].([]any)) != 1 {
+		t.Fatalf("add in one server: %d %v", code, out)
+	}
+	code, out := send(t, m, "POST", srv.URL+"/web/me/vacations", "application/json", `{"from":"2026-11-06","to":"2026-11-09","everywhere":true}`)
+	if overlaps, _ := out["overlaps"].(map[string]any); code != 409 || overlaps["from"] != "2026-11-02" {
+		t.Fatalf("overlap: %d %v", code, out)
+	}
+	if code, out := doList(t, srv, "GET", "/v1/guilds/"+guildA+"/members/"+memberID+"/vacations", ""); code != 200 || len(out) != 2 || out[0]["from"] != "2026-10-22" {
 		t.Fatalf("bot reads vacations: %d %v", code, out)
 	}
-	if code, _ := send(t, m, "DELETE", srv.URL+"/web/me/vacation", "application/json", ""); code != 204 {
+	if code, out := send(t, m, "PUT", srv.URL+"/web/me/vacations/"+mineID, "application/json", `{"from":"2026-10-23","to":"2026-10-23","everywhere":true}`); code != 200 || out["from"] != "2026-10-23" || out["note"] != "" {
+		t.Fatalf("change own: %d %v", code, out)
+	}
+	if code, _ := send(t, m, "DELETE", srv.URL+"/web/me/vacations/"+mineID, "application/json", ""); code != 204 {
 		t.Fatalf("delete own: %d", code)
+	}
+	if code, _ := send(t, m, "DELETE", srv.URL+"/web/me/vacations/"+mineID, "application/json", ""); code != 404 {
+		t.Fatalf("delete twice: %d", code)
 	}
 	if got := surveyed(); got != memberID+","+other && got != other+","+memberID {
 		t.Fatalf("survey after removing the vacation: %s", got)
@@ -89,23 +105,36 @@ func TestVacationRoutes(t *testing.T) {
 	// The admin's card: members to pick from, and a vacation set here for Olga.
 	a := newWebClient(t)
 	login(t, srv, a, "adminA")
-	if res, out := get(t, a, srv.URL+"/web/guilds/"+guildA+"/vacations"); res.StatusCode != 200 || len(out["members"].([]any)) != 2 || len(out["vacations"].([]any)) != 0 {
+	if res, out := get(t, a, srv.URL+"/web/guilds/"+guildA+"/vacations"); res.StatusCode != 200 || len(out["members"].([]any)) != 2 || len(out["vacations"].([]any)) != 1 {
 		t.Fatalf("guild vacations: %d %v", res.StatusCode, out)
 	}
 	if code, _ := get(t, m, srv.URL+"/web/guilds/"+guildA+"/vacations"); code.StatusCode != 404 {
 		t.Fatalf("a member read the vacations card: %d", code.StatusCode)
 	}
-	if code, out := send(t, a, "PUT", srv.URL+"/web/guilds/"+guildA+"/vacations/"+other, "application/json", `{"from":"2026-10-22","to":"2026-10-30"}`); code != 200 || out["set_here"] != true || out["username"] != "Olga" {
-		t.Fatalf("admin sets: %d %v", code, out)
+	code, set := send(t, a, "POST", srv.URL+"/web/guilds/"+guildA+"/vacations", "application/json", `{"discord_user_id":"`+other+`","from":"2026-10-22","to":"2026-10-30"}`)
+	if code != 201 || set["set_here"] != true || set["set_by_you"] != true || set["username"] != "Olga" {
+		t.Fatalf("admin sets: %d %v", code, set)
 	}
-	if code, out := do(t, srv, "PUT", "/v1/guilds/"+guildA+"/members/"+memberID+"/vacation", key, `{"from":"2026-10-22","to":"2026-10-22"}`); code != 200 || out["discord_guild_id"] != nil {
-		t.Fatalf("own vacation from the bot: %d %v", code, out)
+	setID := jsonNumber(set["id"])
+	if code, out := send(t, a, "PUT", srv.URL+"/web/guilds/"+guildA+"/vacations/"+setID, "application/json", `{"from":"2026-10-22","to":"2026-10-29"}`); code != 200 || out["to"] != "2026-10-29" {
+		t.Fatalf("admin changes: %d %v", code, out)
+	}
+	// /happyx vacation from the bot: the person's own, by user.
+	code, botVac := do(t, srv, "POST", "/v1/users/"+memberID+"/vacations", key, `{"from":"2026-10-22","to":"2026-10-22","everywhere":true}`)
+	if code != 201 || botVac["everywhere"] != true {
+		t.Fatalf("own vacation from the bot: %d %v", code, botVac)
+	}
+	if code, out := doList(t, srv, "GET", "/v1/users/"+memberID+"/vacations", ""); code != 200 || len(out) != 2 {
+		t.Fatalf("bot lists the person's vacations: %d %v", code, out)
+	}
+	if code, out := do(t, srv, "PUT", "/v1/users/"+other+"/vacations/"+jsonNumber(botVac["id"]), key, `{"from":"2026-10-22","to":"2026-10-22","everywhere":true}`); code != 404 {
+		t.Fatalf("changed someone else's from the bot: %d %v", code, out)
 	}
 	if got := surveyed(); got != "" {
 		t.Fatalf("survey with both away: %s", got)
 	}
 	code, notices := doList(t, srv, "GET", "/v1/vacation-notices", "")
-	if code != 200 || len(notices) != 1 || notices[0]["discord_user_id"] != other || notices[0]["set_by_discord_user_id"] != adminA {
+	if code != 200 || len(notices) != 1 || notices[0]["discord_user_id"] != other || notices[0]["set_by_discord_user_id"] != adminA || notices[0]["discord_guild_id"] != guildA {
 		t.Fatalf("notices: %d %v", code, notices)
 	}
 	id := jsonNumber(notices[0]["id"])
@@ -115,21 +144,38 @@ func TestVacationRoutes(t *testing.T) {
 	if _, notices := doList(t, srv, "GET", "/v1/vacation-notices", ""); len(notices) != 0 {
 		t.Fatalf("notice still pending: %v", notices)
 	}
-	// Olga sees it on her page and can take it off; /happyx resume ends Mia's.
+	// Olga sees it on her page, with who set it, and can take it off; /happyx resume ends Mia's.
 	o := newWebClient(t)
 	login(t, srv, o, "user:"+other)
-	if _, out := get(t, o, srv.URL+"/web/me/vacations"); len(out["set_by_admins"].([]any)) != 1 {
-		t.Fatalf("Olga's vacations: %v", out)
+	_, olga := get(t, o, srv.URL+"/web/me/vacations")
+	if vs := olga["vacations"].([]any); len(vs) != 1 || vs[0].(map[string]any)["set_by_admin"] != true {
+		t.Fatalf("Olga's vacations: %v", olga)
 	}
-	if code, _ := send(t, o, "DELETE", srv.URL+"/web/guilds/"+guildA+"/me/vacation", "application/json", ""); code != 204 {
+	if code, _ := send(t, o, "PUT", srv.URL+"/web/me/vacations/"+setID, "application/json", `{"from":"2026-10-22","to":"2026-10-22","everywhere":true}`); code != 404 {
+		t.Fatalf("Olga changed one an admin set: %d", code)
+	}
+	if code, _ := send(t, o, "DELETE", srv.URL+"/web/me/vacations/"+setID, "application/json", ""); code != 204 {
 		t.Fatalf("Olga removes it: %d", code)
 	}
 	if code, ended := doList(t, srv, "DELETE", "/v1/guilds/"+guildA+"/members/"+memberID+"/vacations", ""); code != 200 || len(ended) != 1 || ended[0]["to"] != "2026-10-22" {
 		t.Fatalf("resume ends vacations: %d %v", code, ended)
 	}
-	if code, out := doList(t, srv, "GET", "/v1/guilds/"+guildA+"/members/"+memberID+"/vacations", ""); code != 200 || len(out) != 0 {
-		t.Fatalf("after resume: %d %v", code, out)
+	if code, out := doList(t, srv, "GET", "/v1/guilds/"+guildA+"/members/"+memberID+"/vacations", ""); code != 200 || len(out) != 1 || out[0]["from"] != "2026-11-02" {
+		t.Fatalf("after resume, the later one stays: %d %v", code, out)
 	}
+	if code, _ := do(t, srv, "DELETE", "/v1/users/"+memberID+"/vacations/"+jsonNumber(out0(t, srv)["id"]), key, ""); code != 204 {
+		t.Fatalf("bot removes one: %d", code)
+	}
+}
+
+// out0 is the first of Mia's vacations, as the bot lists them.
+func out0(t *testing.T, srv *httptest.Server) map[string]any {
+	t.Helper()
+	_, out := doList(t, srv, "GET", "/v1/users/"+memberID+"/vacations", "")
+	if len(out) == 0 {
+		t.Fatal("no vacations")
+	}
+	return out[0]
 }
 
 func jsonNumber(v any) string {

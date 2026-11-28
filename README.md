@@ -211,10 +211,10 @@ setting. Servers a user can't see answer 404, like servers without HappyX.
 | GET | `/web/me` | `{user, guilds, games}`: the logged-in user, the servers they can see (each with its `access` level), and the servers where they can play (`discord_guild_id`, `name`) |
 | GET | `/web/me/moods` | `?from=&to=` (default: last 30 days). The user's own answers in every server, one entry per server with `responses`, `average`, `streak`, `entries`, `anonymous` (whether today's answer is), `named_since` (once anonymity was turned off) `anonymity_threshold`, `survey_days` (the days the survey went out in that server since the user joined it, `YYYY-MM-DD`) `vacations` (the user's days off there that touch the period, past ones included, as `{from, to}`) and `events` (the server's team events that touch the period, as in `/web/guilds/{guildID}/events`) |
 | GET | `/web/me/games` | `?from=&to=` (default: last 30 days). The user's own «Who's who?» score in every server where they play: `weeks` with `correct` and `guesses` for each finished round they guessed in |
-| GET | `/web/me/vacations` | `{own, set_by_admins}`: the user's own vacation (`{from, to}`, `null` if none) and the ones admins set for them (each with `discord_guild_id` and `guild_name`), that haven't ended. See «Vacations» |
-| PUT | `/web/me/vacation` | `from`, `to` (`YYYY-MM-DD`): sets the user's own vacation, for every server, replacing the one they had. Needs `Content-Type: application/json` |
-| DELETE | `/web/me/vacation` | removes the user's own vacation. Needs `Content-Type: application/json`. 204; 404 if none |
-| DELETE | `/web/guilds/{guildID}/me/vacation` | removes the vacation an admin set for the user in that server. Needs `Content-Type: application/json`. 204; 404 if none |
+| GET | `/web/me/vacations` | `{vacations, guilds, max}`: the user's vacations that haven't ended, by first day (`id`, `from`, `to`, `everywhere`, `guilds` (`discord_guild_id`, `name`; empty when `everywhere`), `note`, `set_by_admin`, `set_by_name` (the admin, for ones set by an admin), `created_at`), the servers they can pick (`discord_guild_id`, `name`) and `max`, how many of their own they can have. See «Vacations» |
+| POST | `/web/me/vacations` | `from`, `to` (`YYYY-MM-DD`), `everywhere` (bool), `discord_guild_ids` (when not `everywhere`, at least one of `guilds`), `note` (optional, up to 80 characters, one line): adds one of the user's own vacations. 201 with it; 409 with `overlaps` (the vacation it shares a day and a server with) or `max`. Needs `Content-Type: application/json` |
+| PUT | `/web/me/vacations/{id}` | same body: changes one of the user's own. Once it has started, `from` and the servers must stay as they are; only `to` and `note` change. Same 409s. Needs `Content-Type: application/json`. 404 if it isn't theirs |
+| DELETE | `/web/me/vacations/{id}` | removes one of theirs, also one an admin set for them. Needs `Content-Type: application/json`. 204; 404 if it isn't theirs |
 | GET | `/web/guilds/{guildID}/report` | same query and body as the `/v1` report |
 | GET | `/web/guilds/{guildID}/health` | `audience` (members who would get the survey now: opted in, in the server, allowed by the survey roles, not on vacation), `opted_out`, `on_vacation`, and `last_survey` (`day`, `recipients`, `failed`, `closed_dms`: of the failed DMs, how many because the person has DMs closed; `null` if none in the last 14 days), and `team_channel`: where HappyX posts to the team, so where whoever has DMs closed can answer (the team channel, or else the kudos one; `null` with neither), as `id` and `can_post` (left out when the bot hasn't sent that channel) |
 | GET | `/web/guilds/{guildID}/game` | `{current, previous, history}`: this week's round and last week's, as the member sees them (authors only once finished), and `history`, the finished rounds before those (up to 52 weeks, newest first) with the team's `guesses`/`correct`, the user's own `mine`/`my_guesses` and who wrote what, but nobody else's score. 404 unless games are on and the user takes part |
@@ -229,9 +229,10 @@ setting. Servers a user can't see answer 404, like servers without HappyX.
 | GET | `/web/guilds/{guildID}/roles` | the server's Discord roles (`id`, `name`, `color`, `position`, highest first), for the settings' pickers. Needs **manage** |
 | GET | `/web/guilds/{guildID}/channels` | the server's text and announcement channels (`id`, `name`, `category`, `position`, `can_post`), in Discord's order, for the kudos channel picker. Needs **manage** |
 | GET | `/web/guilds/{guildID}/access` | `{admin_discord_user_id, grants, roles, members}`: `grants` are `{kind: "user"\|"role", id, level: "view"\|"manage"}`; `roles` (`id`, `name`, `color`, `position`, highest first) and `members` (still in the server, by name) are what can be picked. Needs **owner** |
-| GET | `/web/guilds/{guildID}/vacations` | `{vacations, members}`: the vacations of members still in the server that haven't ended (`discord_user_id`, `username`, `from`, `to`, `set_here`: `false` for the member's own, which admins can't change), by start date, and the `members` who can be given one (`discord_user_id`, `username`). Needs **manage** |
-| PUT | `/web/guilds/{guildID}/vacations/{userID}` | `from`, `to`: sets the member's vacation in this server, replacing the one set here before; the bot tells them by DM. Needs **manage** and `Content-Type: application/json` |
-| DELETE | `/web/guilds/{guildID}/vacations/{userID}` | removes the vacation set for the member in this server. Needs **manage** and `Content-Type: application/json`. 204; 404 if none |
+| GET | `/web/guilds/{guildID}/vacations` | `{vacations, members}`: the vacations that apply in this server, of members still in it, that haven't ended, by first day (`id`, `discord_user_id`, `username`, `display_name`, `from`, `to`, `note` (the member's own note), `set_here`: set by an admin of this server, so admins can change it; `set_by_you`, `set_by_name`), the `members` who can be given one (`discord_user_id`, `username`, `display_name`). Other servers a member's vacation applies in aren't shown. Needs **manage** |
+| POST | `/web/guilds/{guildID}/vacations` | `discord_user_id`, `from`, `to`: adds a vacation for the member in this server; the bot tells them by DM. 201; 409 with `overlaps` or `max` (counted among the ones set for them here). Needs **manage** and `Content-Type: application/json` |
+| PUT | `/web/guilds/{guildID}/vacations/{id}` | `from`, `to`: changes one set here (same rules for started ones); the bot tells the member again. Needs **manage** and `Content-Type: application/json`. 404 if it wasn't set here |
+| DELETE | `/web/guilds/{guildID}/vacations/{id}` | removes one set here. Needs **manage** and `Content-Type: application/json`. 204; 404 if it wasn't set here |
 | GET | `/web/guilds/{guildID}/events` | `?from=&to=` (default: last 30 days). `{events}`: the server's team events that touch the period, by start date, each `{id, from, to, title, description, color}` (`description` left out when empty). Needs **view** |
 | POST | `/web/guilds/{guildID}/events` | `from`, `to`, `title` (1–60 characters), `description` (optional, up to 280), `color` (optional: `yellow` by default, `orange`, `red`, `green`, `blue` or `pink`): marks an event on the chart. It can't end after today in the server's timezone; a server keeps up to 1000. Needs **manage** and `Content-Type: application/json`. 201 with the event |
 | PUT | `/web/guilds/{guildID}/events/{eventID}` | same body: changes the event. Needs **manage** and `Content-Type: application/json`. 404 if it isn't this server's |
@@ -250,17 +251,30 @@ doesn't break it, and neither do non-working days or the user's vacations.
 ### Vacations
 
 On a vacation's days (both ends included, at most 90, starting at most a year ahead) the person
-gets neither the survey nor the game: `/v1/guilds/{guildID}/members?for=survey` and `?for=game`
-leave them out, so the bot doesn't count them as recipients and the participation rate doesn't
-drop. Those days don't break their streak, and they can still answer if they want to.
+gets neither the survey nor the game in the servers it applies in:
+`/v1/guilds/{guildID}/members?for=survey` and `?for=game` leave them out, so the bot doesn't count
+them as recipients and the participation rate doesn't drop. Those days don't break their streak,
+and they can still answer if they want to.
 
-A person sets their own vacation on the web or with `/happyx vacation`; it applies in every
-server they are in. Someone with **manage** on a server can set one for a member there, in case
-they forgot; it applies in that server only, the bot tells the member by DM, and the member can
-remove it. Both kinds apply together. Replacing or removing a vacation keeps the days of it that
-had already gone by, so they still don't break the streak and «My evolution» still shows them. Vacations are kept 400 days after they end, the stretch over
-which streaks are counted, and then deleted; erasing your data deletes them at once.
+A person sets their own on the web or with `/happyx vacation`, as many as they need, up to 10 that
+haven't ended. Each applies in every server they are in, also ones they join later (`everywhere`),
+or only in the servers they pick. It can carry a `note` (up to 80 characters) that only the admins
+of those servers see. Someone with **manage** on a server can set one for a member there, in case
+they forgot: it applies in that server only, the bot tells the member by DM, and the member can
+remove it but not change it. Admins can set up to 10 per member in each server. Both kinds apply
+together.
 
+Two vacations of the same kind can't share a day and a server: adding or changing one that would
+clash gets a 409 with `overlaps`, the one it clashes with, and nothing is saved. A person's own and one
+an admin set may overlap. A person's writes are serialized, so the limit and the overlap hold
+under concurrent requests.
+
+Once a vacation has started, its first day and its servers can't change, only its last day and
+its note. Removing one, or ending it early, keeps the days that had already gone by, so they still
+don't break the streak and «My evolution» still shows them. A server the person leaves stops
+showing on their vacations; one left with no servers isn't listed and is deleted at night.
+Vacations are kept 400 days after they end, the stretch over which streaks are counted, and then
+deleted; erasing your data deletes them at once.
 
 Personal data (GDPR): every logged-in user can download (`/web/me/data`) and erase
 (`DELETE /web/me/data`) their own data. A server export never tells its managers more than the
@@ -342,10 +356,9 @@ reported (see `PUT .../dispatches/{kind}/{period}`), so older surveys don't skew
 | PUT | `/v1/guilds/{guildID}/members` | `members`: up to 1000 `{discord_user_id, username, role_ids}` | bulk sync in one transaction: creates or refreshes each member's name and roles, keeping everyone's opt-in state |
 | PUT | `/v1/guilds/{guildID}/members/{userID}` | `username`, `active` (optional), `role_ids` (optional) | create or rename; `active` omitted keeps an existing member's opt-in state, `true` opts in; `role_ids` omitted keeps their Discord roles |
 | DELETE | `/v1/guilds/{guildID}/members/{userID}` | | opt out; `?left=true` when they left the server, which also ends their dashboard access |
-| GET | `/v1/guilds/{guildID}/members/{userID}/vacations` | | the vacations that apply to the member in the server and haven't ended: `[{from, to, discord_guild_id, set_by_admin}]`, `discord_guild_id` omitted for their own (every server). See «Vacations» |
-| PUT | `/v1/guilds/{guildID}/members/{userID}/vacation` | `from`, `to` (`YYYY-MM-DD`) | `/happyx vacation`: sets the member's own vacation, for every server, with today in this server's timezone |
-| DELETE | `/v1/guilds/{guildID}/members/{userID}/vacations` | | `/happyx resume`: the vacations that cover today in this server (the member's own and the one set for them here) end yesterday, so today's survey reaches them; one starting today is removed. Once today's survey has gone out, they end today instead, since it no longer reaches them (one starting today stays as a single day). Days already gone stay vacation; later ones stay. 200 with the ones it ended, as they were (`[{from, to, discord_guild_id, set_by_admin}]`, empty if none) |
-| GET | `/v1/vacation-notices` | | vacations an admin set from the dashboard that the bot has to tell the member about by DM: `[{id, discord_guild_id, discord_user_id, set_by_discord_user_id, from, to}]`, at most 100 |
+| GET | `/v1/guilds/{guildID}/members/{userID}/vacations` | | the vacations that apply to the member in the server and haven't ended, by first day, as in `/v1/users/{userID}/vacations`. See «Vacations» |
+| DELETE | `/v1/guilds/{guildID}/members/{userID}/vacations` | | `/happyx resume`: the vacations that cover today in this server (the member's own and the ones set for them here) end yesterday, so today's survey reaches them; one starting today is removed. Once today's survey has gone out, they end today instead, since it no longer reaches them (one starting today stays as a single day). Days already gone stay vacation; later ones stay. An own vacation for several servers ends in all of them. 200 with the ones it ended, as they were (empty if none) |
+| GET | `/v1/vacation-notices` | | vacations an admin set (or changed) from the dashboard that the bot has to tell the member about by DM: `[{id, discord_guild_id, discord_user_id, set_by_discord_user_id, from, to, changed}]` (`changed`: the admin changed one the member was already told about), at most 100 |
 | DELETE | `/v1/vacation-notices/{id}` | | the bot told the member (or couldn't: DMs closed). 204; 404 if it wasn't pending |
 | GET | `/v1/guilds/{guildID}/members/{userID}/access` | | `{level}`: `none`, `view`, `manage` or `owner`, for the bot's admin commands. `?discord_admin=true` when Discord says they own the server or are an Administrator |
 | PUT | `/v1/guilds/{guildID}/roles` | `roles`: `[{id, name, color, position}]` | replaces the server's roles; grants to roles that are gone are dropped. 204 |
@@ -369,6 +382,10 @@ reported (see `PUT .../dispatches/{kind}/{period}`), so older surveys don't skew
 | PUT | `/v1/guilds/{guildID}/channel-posts/{kind}` | `channel_id`, `message_id` | after the bot published it: replaces the one before. 400 for an unknown kind |
 | DELETE | `/v1/guilds/{guildID}/channel-posts/{kind}` | | after the message was deleted, or is gone. 204; 404 if none |
 | GET | `/v1/users/{userID}/guilds` | | the active servers the user is in, whether or not they get the survey there, by name, each with `paused` (they paused the survey there): what `/happyx` in a DM with the bot can be about |
+| GET | `/v1/users/{userID}/vacations` | | the user's vacations that haven't ended, in the servers they are still in, by first day: `[{id, from, to, everywhere, guilds, note, set_by_admin, set_by_name}]` (`guilds` as `{discord_guild_id, name}`) |
+| POST | `/v1/users/{userID}/vacations` | `from`, `to`, `everywhere`, `discord_guild_ids`, `note` (optional) | `/happyx vacation`: adds one of the user's own, with today in UTC minus a day so no server's today is refused. 201 with it; 409 with `overlaps` or `max` |
+| PUT | `/v1/users/{userID}/vacations/{id}` | same | changes one of their own (started ones: only `to` and `note`). 404 if it isn't theirs |
+| DELETE | `/v1/users/{userID}/vacations/{id}` | | removes one of theirs, also one an admin set for them. 204; 404 if it isn't theirs |
 | POST | `/v1/guilds/{guildID}/dispatches` | `kind` (`survey`/`report`/`game`/`game_guess`/`team_summary`; `team_summary`'s period is the summarised week's Monday, and it can be sent with the survey off), `period` (`YYYY-MM-DD`) | 201: go ahead and send; 409: already sent (or reached nobody 3 times). Makes scheduled sends exactly-once across restarts |
 | GET | `/v1/guilds/{guildID}/dispatches/{kind}/{period}` | | whether the period was already claimed for sending: 200 if so, 404 if not (never claimed, or given back). The bot uses it to tell an admin who restarts the survey whether today's already went out |
 | PUT | `/v1/guilds/{guildID}/dispatches/{kind}/{period}` | `recipients`, `failed` and `closed_dms` (optional, default 0) | after a claimed send: how many people it went to, how many DMs failed and, of those, how many because the person has DMs closed. 204; 404 if it wasn't claimed. Only counts, for the admin dashboard and the server's status |

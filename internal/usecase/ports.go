@@ -178,33 +178,42 @@ type CanvasRepository interface {
 }
 
 type VacationRepository interface {
-	// Set stores v, replacing the person's vacation of the same kind: their own when
-	// v.GuildDiscordID is "", otherwise the one set in that guild. The replaced one's days before
-	// keepFrom stay as history (see History). notify marks v for the bot to tell the person by DM.
-	Set(ctx context.Context, v domain.Vacation, notify bool, keepFrom time.Time) (domain.Vacation, error)
-	// Delete removes the person's own vacation (guildID "") or the one set in guildID, keeping
-	// its days before keepFrom as history. domain.ErrNotFound when there is none.
-	Delete(ctx context.Context, userID, guildID string, keepFrom time.Time) error
-	// EndCovering ends the vacations that apply to the person in guildID, their own and the one
-	// set there, that cover day: they now end on last, and one starting after last is removed.
-	// Later ones stay. It returns them as they were.
+	// Get returns the vacation, unless it was removed. domain.ErrNotFound when there is none.
+	Get(ctx context.Context, id int64) (domain.Vacation, error)
+	// Add stores v. In the same write, so requests at the same time can't get past it, it checks
+	// v against the person's vacations of its kind that end on today or later:
+	// domain.ErrTooManyVacations when they have domain.MaxUpcomingVacations (in v's server, for an
+	// admin's), and domain.VacationOverlapError when v overlaps one. notify marks v for the bot to
+	// tell the person by DM. domain.ErrNotFound when one of its servers is unknown.
+	Add(ctx context.Context, v domain.Vacation, notify bool, today time.Time) (domain.Vacation, error)
+	// Change replaces the dates, servers, note and setter of the vacation v.ID, of v's person and
+	// kind, with Add's checks. notify marks it for the bot to tell the person by DM.
+	// domain.ErrNotFound when there is no such vacation.
+	Change(ctx context.Context, v domain.Vacation, notify bool, today time.Time) (domain.Vacation, error)
+	// Delete removes the vacation, keeping its days before keepFrom as history (see History).
+	// domain.ErrNotFound when there is none.
+	Delete(ctx context.Context, id int64, keepFrom time.Time) error
+	// EndCovering ends the person's vacations that apply in guildID and cover day: they now end on
+	// last, and one starting after last is removed. Later ones stay. It returns them as they were.
 	EndCovering(ctx context.Context, userID, guildID string, day, last time.Time) ([]domain.Vacation, error)
-	// ForUser returns the person's vacations that end on since or later: their own and the ones
-	// set in any guild, own first.
+	// ForUser returns the person's vacations that end on since or later, their own and the ones
+	// admins set, by start date. Only the servers where they still are count: a vacation left
+	// without any isn't listed.
 	ForUser(ctx context.Context, userID string, since time.Time) ([]domain.Vacation, error)
 	// History returns every day off the person had that ends on since or later: their current
-	// vacations and the past days of replaced or removed ones, by start date.
+	// vacations and the past days of removed ones, by start date.
 	History(ctx context.Context, userID string, since time.Time) ([]domain.Vacation, error)
-	// ForGuild returns the vacations that apply to the guild's members still in the server, their
-	// own and the ones set in this guild, that end on since or later, with the members' usernames,
-	// by start date.
+	// ForGuild returns the vacations that apply in the guild to its members still in the server,
+	// that end on since or later, with the members' names, by start date. Of the servers a
+	// vacation applies in, only this guild is filled in.
 	ForGuild(ctx context.Context, guildID string, since time.Time) ([]domain.Vacation, error)
 	// PendingNotices returns vacations an admin set, in active guilds, that the bot has yet to tell
 	// the person about.
 	PendingNotices(ctx context.Context) ([]domain.Vacation, error)
 	// DoneNotice records the bot told the person. domain.ErrNotFound when nothing was pending.
 	DoneNotice(ctx context.Context, id int64) error
-	// DeleteEndedBefore deletes the vacations that ended before the day and returns how many.
+	// DeleteEndedBefore deletes the vacations that ended before the day, and the ones whose
+	// servers were all deleted, and returns how many.
 	DeleteEndedBefore(ctx context.Context, before time.Time) (int, error)
 }
 

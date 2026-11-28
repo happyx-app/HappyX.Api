@@ -50,9 +50,12 @@ func (r *PrivacyRepo) UserData(ctx context.Context, userID string) (domain.UserD
 		}
 		d.Guilds = append(d.Guilds, md)
 	}
-	rows, qerr = r.db.Query(ctx, `SELECT `+vacationCols+vacationFrom+`
+	rows, qerr = r.db.Query(ctx, `SELECT `+vacationCols+` FROM vacations v
 		WHERE v.user_discord_id = $1 ORDER BY v.starts_on, v.id`, userID)
-	d.Vacations, err = collect(rows, qerr, func(row pgx.Row) (domain.Vacation, error) { return scanVacation(row) })
+	if d.Vacations, err = collect(rows, qerr, func(row pgx.Row) (domain.Vacation, error) { return scanVacation(row) }); err != nil {
+		return d, err
+	}
+	d.Vacations, err = withGuilds(ctx, r.db, d.Vacations, false)
 	return d, err
 }
 

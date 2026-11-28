@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +35,16 @@ func recipients(t *testing.T, svc *usecase.Service, guild string, purpose usecas
 	return out
 }
 
+// everywhere is a vacation in every server, as the person fills it in.
+func everywhere(from, to string) usecase.VacationInput {
+	return usecase.VacationInput{From: day(from), To: day(to), Everywhere: true}
+}
+
+// in is a vacation in some servers only.
+func in(from, to string, guilds ...string) usecase.VacationInput {
+	return usecase.VacationInput{From: day(from), To: day(to), GuildIDs: guilds}
+}
+
 // TestVacations checks who gets the survey on a vacation, that admins only touch the ones set in
 // their server, and that the bot is told to DM the person once.
 func TestVacations(t *testing.T) {
@@ -50,7 +61,8 @@ func TestVacations(t *testing.T) {
 	owner := domain.Viewer{DiscordID: admin}
 
 	// Their own vacation, from the web, covers every server.
-	if _, err := svc.SetMyVacation(ctx, me, day("2026-11-06"), day("2026-11-10")); err != nil {
+	first, err := svc.AddMyVacation(ctx, me, everywhere("2026-11-06", "2026-11-10"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, g := range []string{guildA, guildB} {
@@ -67,23 +79,52 @@ func TestVacations(t *testing.T) {
 	if err != nil || h.Audience != 1 || h.OnVacation != 1 {
 		t.Fatalf("health: %+v %v", h, err)
 	}
-	// Replacing it moves the dates; there is one own vacation.
-	if _, err := svc.SetMyVacation(ctx, me, day("2026-11-09"), day("2026-11-10")); err != nil {
+	// A second one, later and in guild B only, with a note; they don't replace each other.
+	second, err := svc.AddMyVacation(ctx, me, usecase.VacationInput{From: day("2026-12-01"), To: day("2026-12-04"), GuildIDs: []string{guildB, guildB}, Note: "  Curso de formación "})
+	if err != nil || second.Everywhere || len(second.Guilds) != 1 || second.Guilds[0].DiscordID != guildB || second.Guilds[0].Name != "g2" || second.Note != "Curso de formación" {
+		t.Fatalf("second vacation: %+v %v", second, err)
+	}
+	if vs, _ := svc.MyVacations(ctx, me); len(vs) != 2 || vs[0].ID != first.ID || vs[1].ID != second.ID {
+		t.Fatalf("own vacations: %+v", vs)
+	}
+	// Changing one moves its dates; the other stays.
+	if _, err := svc.ChangeMyVacation(ctx, me, first.ID, everywhere("2026-11-09", "2026-11-10")); err != nil {
 		t.Fatal(err)
 	}
 	if r := recipients(t, svc, guildA, usecase.MembersSurvey); !r[user1] {
 		t.Fatal("old dates still apply")
 	}
-	if vs, _ := svc.MyVacations(ctx, me); len(vs) != 1 || !vs[0].From.Equal(day("2026-11-09")) {
-		t.Fatalf("own vacations: %+v", vs)
-	}
-	if _, err := svc.SetMyVacation(ctx, me, day("2026-11-01"), day("2026-11-04")); err == nil {
+	if _, err := svc.AddMyVacation(ctx, me, everywhere("2026-11-01", "2026-11-04")); err == nil {
 		t.Fatal("a vacation that already ended was accepted")
+	}
+	for name, bad := range map[string]usecase.VacationInput{
+		"no server":           {From: day("2026-11-20"), To: day("2026-11-20")},
+		"everywhere and some": {From: day("2026-11-20"), To: day("2026-11-20"), Everywhere: true, GuildIDs: []string{guildA}},
+		"long note":           {From: day("2026-11-20"), To: day("2026-11-20"), Everywhere: true, Note: strings.Repeat("a", 81)},
+		"two lines":           {From: day("2026-11-20"), To: day("2026-11-20"), Everywhere: true, Note: "a\nb"},
+	} {
+		var ve domain.ValidationError
+		if _, err := svc.AddMyVacation(ctx, me, bad); !errors.As(err, &ve) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	// Only servers they are in.
+	if _, err := svc.AddMyVacation(ctx, me, in("2026-11-20", "2026-11-20", "100000000000000009")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a server they aren't in: %v", err)
+	}
+	// Someone else's can't be changed or removed.
+	other := domain.Viewer{DiscordID: user2}
+	if _, err := svc.ChangeMyVacation(ctx, other, second.ID, everywhere("2026-12-01", "2026-12-02")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("changed someone else's: %v", err)
+	}
+	if err := svc.DeleteMyVacation(ctx, other, second.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("removed someone else's: %v", err)
 	}
 
 	// An admin sets one for user2 in guild A only, and the bot gets a notice for it.
-	if _, err := svc.SetGuildVacation(ctx, owner, guildA, user2, day("2026-11-06"), day("2026-11-06")); err != nil {
-		t.Fatal(err)
+	set, err := svc.AddGuildVacation(ctx, owner, guildA, user2, day("2026-11-06"), day("2026-11-06"))
+	if err != nil || !set.ByAdmin || set.Username == "" {
+		t.Fatalf("admin sets: %+v %v", set, err)
 	}
 	if r := recipients(t, svc, guildA, usecase.MembersSurvey); r[user2] {
 		t.Fatal("admin-set vacation ignored")
@@ -91,18 +132,23 @@ func TestVacations(t *testing.T) {
 	if r := recipients(t, svc, guildB, usecase.MembersSurvey); !r[user2] {
 		t.Fatal("admin-set vacation leaked to another server")
 	}
-	if _, err := svc.SetGuildVacation(ctx, me, guildA, user2, day("2026-11-06"), day("2026-11-06")); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.AddGuildVacation(ctx, me, guildA, user2, day("2026-11-06"), day("2026-11-06")); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("a member without access set a vacation: %v", err)
 	}
+	// Guild A's card lists the ones that apply there: user1's in every server, user2's set here,
+	// not user1's in guild B only.
 	gv, err := svc.ListGuildVacations(ctx, owner, guildA)
 	if err != nil || len(gv.Vacations) != 2 || len(gv.Members) != 2 {
 		t.Fatalf("guild vacations: %+v %v", gv, err)
 	}
-	if v := gv.Vacations[0]; v.UserDiscordID != user2 || v.GuildDiscordID != guildA || v.Username == "" {
+	if v := gv.Vacations[0]; v.UserDiscordID != user2 || !v.ByAdmin || v.Username == "" {
 		t.Fatalf("first vacation should be user2's, set here: %+v", v)
 	}
+	if gv, _ := svc.ListGuildVacations(ctx, owner, guildB); len(gv.Vacations) != 2 || gv.Vacations[1].Note != "Curso de formación" || len(gv.Vacations[1].Guilds) != 1 {
+		t.Fatalf("guild B sees its own and the note: %+v", gv.Vacations)
+	}
 	notices, err := svc.VacationNotices(ctx)
-	if err != nil || len(notices) != 1 || notices[0].UserDiscordID != user2 || notices[0].SetByDiscordID != admin || notices[0].GuildDiscordID != guildA {
+	if err != nil || len(notices) != 1 || notices[0].UserDiscordID != user2 || notices[0].SetByDiscordID != admin || notices[0].Guilds[0].DiscordID != guildA || notices[0].NoticeChanged {
 		t.Fatalf("notices: %+v %v", notices, err)
 	}
 	if err := svc.DoneVacationNotice(ctx, notices[0].ID); err != nil {
@@ -111,28 +157,43 @@ func TestVacations(t *testing.T) {
 	if err := svc.DoneVacationNotice(ctx, notices[0].ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("notice done twice: %v", err)
 	}
-	// Admins can't remove someone's own vacation, only the one set in their server.
-	if err := svc.DeleteGuildVacation(ctx, owner, guildA, user1); !errors.Is(err, domain.ErrNotFound) {
+	// Changing it tells the member again.
+	if _, err := svc.ChangeGuildVacation(ctx, owner, guildA, set.ID, day("2026-11-06"), day("2026-11-09")); err != nil {
+		t.Fatal(err)
+	}
+	if notices, _ := svc.VacationNotices(ctx); len(notices) != 1 || !notices[0].To.Equal(day("2026-11-09")) || !notices[0].NoticeChanged {
+		t.Fatalf("notice after a change: %+v", notices)
+	}
+	if err := svc.DoneVacationNotice(ctx, notices[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Admins can't change or remove someone's own vacation, nor one set in another server.
+	if err := svc.DeleteGuildVacation(ctx, owner, guildA, first.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("admin removed an own vacation: %v", err)
 	}
-	// The person can remove the one an admin set for them.
-	if err := svc.DeleteMyVacation(ctx, domain.Viewer{DiscordID: user2}, guildA); err != nil {
+	if _, err := svc.ChangeGuildVacation(ctx, owner, guildA, first.ID, day("2026-11-09"), day("2026-11-09")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("admin changed an own vacation: %v", err)
+	}
+	if err := svc.DeleteGuildVacation(ctx, owner, guildB, set.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("admin of B removed one set in A: %v", err)
+	}
+	// An admin can't change the person's own, and the person can remove the one an admin set.
+	if _, err := svc.ChangeMyVacation(ctx, other, set.ID, everywhere("2026-11-06", "2026-11-06")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("the person changed one an admin set: %v", err)
+	}
+	if err := svc.DeleteMyVacation(ctx, other, set.ID); err != nil {
 		t.Fatal(err)
 	}
 	if r := recipients(t, svc, guildA, usecase.MembersSurvey); !r[user2] {
 		t.Fatal("removed vacation still applies")
 	}
 
-	// /happyx vacation and /happyx resume from the bot.
-	if _, err := svc.SetMemberOwnVacation(ctx, guildB, user2, day("2026-11-06"), day("2026-11-07")); err != nil {
+	// /happyx vacation from the bot.
+	if _, err := svc.AddUserVacation(ctx, user2, everywhere("2026-11-06", "2026-11-07")); err != nil {
 		t.Fatal(err)
 	}
 	if vs, err := svc.MemberVacations(ctx, guildA, user2); err != nil || len(vs) != 1 {
 		t.Fatalf("own vacation from the bot should apply everywhere: %+v %v", vs, err)
-	}
-	// Resuming ends it: see TestResumeEndsVacations.
-	if _, err := svc.EndMemberVacations(ctx, guildA, user2); err != nil {
-		t.Fatal(err)
 	}
 
 	// Erasing someone's data takes their vacations.
@@ -141,6 +202,145 @@ func TestVacations(t *testing.T) {
 	}
 	if vs, _ := svc.MyVacations(ctx, me); len(vs) != 0 {
 		t.Fatalf("erase kept vacations: %+v", vs)
+	}
+}
+
+// Two of the person's own can't share a day in the same server, and one person has at most
+// domain.MaxUpcomingVacations of each kind. One an admin set may overlap their own.
+func TestVacationOverlapsAndLimit(t *testing.T) {
+	ctx := context.Background()
+	svc := testService(t, time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC))
+	mustRegister(t, svc, guildA)
+	mustRegister(t, svc, guildB)
+	for _, g := range []string{guildA, guildB} {
+		mustJoin(t, svc, g, user1)
+	}
+	me := domain.Viewer{DiscordID: user1}
+	christmas, err := svc.AddMyVacation(ctx, me, everywhere("2026-12-22", "2027-01-06"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overlap domain.VacationOverlapError
+	if _, err := svc.AddMyVacation(ctx, me, in("2027-01-04", "2027-01-08", guildA)); !errors.As(err, &overlap) || overlap.With.ID != christmas.ID {
+		t.Fatalf("overlap: %v", err)
+	}
+	// Right after it is fine, and so are two in different servers on the same days.
+	if _, err := svc.AddMyVacation(ctx, me, in("2027-01-07", "2027-01-08", guildA)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddMyVacation(ctx, me, in("2027-01-07", "2027-01-08", guildB)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddMyVacation(ctx, me, in("2027-01-08", "2027-01-08", guildA, guildB)); !errors.As(err, &overlap) {
+		t.Fatalf("overlap in one of two servers: %v", err)
+	}
+	// Changing one checks the others, not itself.
+	if _, err := svc.ChangeMyVacation(ctx, me, christmas.ID, everywhere("2026-12-20", "2027-01-06")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ChangeMyVacation(ctx, me, christmas.ID, everywhere("2026-12-20", "2027-01-07")); !errors.As(err, &overlap) {
+		t.Fatalf("a change that overlaps: %v", err)
+	}
+	// An admin's may overlap theirs.
+	if _, err := svc.AddGuildVacation(ctx, domain.Viewer{DiscordID: admin}, guildA, user1, day("2026-12-22"), day("2026-12-23")); err != nil {
+		t.Fatal(err)
+	}
+	// Up to ten of their own.
+	for n := 0; n < 7; n++ {
+		d := day("2027-02-01").AddDate(0, 0, 2*n).Format("2006-01-02")
+		if _, err := svc.AddMyVacation(ctx, me, everywhere(d, d)); err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if _, err := svc.AddMyVacation(ctx, me, everywhere("2027-03-01", "2027-03-01")); !errors.Is(err, domain.ErrTooManyVacations) {
+		t.Fatalf("eleventh: %v", err)
+	}
+
+	// Requests at the same time can't both get in.
+	svc2 := testService(t, time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC))
+	mustRegister(t, svc2, guildA)
+	mustJoin(t, svc2, guildA, user1)
+	errs := make(chan error, 8)
+	for n := 0; n < 8; n++ {
+		go func() {
+			_, err := svc2.AddMyVacation(ctx, me, everywhere("2026-12-01", "2026-12-02"))
+			errs <- err
+		}()
+	}
+	ok := 0
+	for n := 0; n < 8; n++ {
+		if err := <-errs; err == nil {
+			ok++
+		} else if !errors.As(err, &overlap) {
+			t.Fatal(err)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d overlapping vacations saved at the same time", ok)
+	}
+}
+
+// Once a vacation started, its first day and its servers stay. A vacation in a server the person
+// left no longer shows, and one whose servers were deleted is deleted.
+func TestVacationStartedAndServersGone(t *testing.T) {
+	ctx := context.Background()
+	clock := &testClock{now: time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)}
+	svc := testServiceClock(t, clock.Now)
+	mustRegister(t, svc, guildA)
+	mustRegister(t, svc, guildB)
+	for _, g := range []string{guildA, guildB} {
+		mustJoin(t, svc, g, user1)
+	}
+	me := domain.Viewer{DiscordID: user1}
+	v, err := svc.AddMyVacation(ctx, me, in("2026-11-09", "2026-11-13", guildA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.now = time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	if _, err := svc.ChangeMyVacation(ctx, me, v.ID, in("2026-11-10", "2026-11-13", guildA)); err == nil {
+		t.Fatal("moved the first day of a started vacation")
+	}
+	// Its servers stay, whatever is sent; the last day and the note change.
+	got, err := svc.ChangeMyVacation(ctx, me, v.ID, usecase.VacationInput{From: day("2026-11-09"), To: day("2026-11-12"), Everywhere: true, Note: "vuelvo antes"})
+	if err != nil || got.Everywhere || len(got.Guilds) != 1 || !got.To.Equal(day("2026-11-12")) || got.Note != "vuelvo antes" {
+		t.Fatalf("change a started one: %+v %v", got, err)
+	}
+	// Removing it keeps the days gone.
+	if err := svc.DeleteMyVacation(ctx, me, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteMyVacation(ctx, me, v.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("removed twice: %v", err)
+	}
+	hist, err := NewVacationRepo(pgPool(t)).History(ctx, user1, day("2026-11-01"))
+	if err != nil || len(hist) != 1 || !hist[0].To.Equal(day("2026-11-09")) || !hist[0].AppliesIn(guildA) || hist[0].AppliesIn(guildB) {
+		t.Fatalf("history: %+v %v", hist, err)
+	}
+
+	// Left guild B: the one only there isn't listed; one in both shows guild A only.
+	onlyB, err := svc.AddMyVacation(ctx, me, in("2026-12-01", "2026-12-02", guildB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddMyVacation(ctx, me, in("2026-12-03", "2026-12-04", guildA, guildB)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.LeaveMember(ctx, guildB, user1, true); err != nil {
+		t.Fatal(err)
+	}
+	vs, err := svc.MyVacations(ctx, me)
+	if err != nil || len(vs) != 1 || len(vs[0].Guilds) != 1 || vs[0].Guilds[0].DiscordID != guildA {
+		t.Fatalf("after leaving B: %+v %v", vs, err)
+	}
+	// Guild B deleted from HappyX: the vacation only there goes with the nightly clean-up.
+	if _, err := pgPool(t).Exec(ctx, `DELETE FROM guilds WHERE discord_id = $1`, guildB); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.DeleteOldVacations(ctx); err != nil || n != 1 {
+		t.Fatalf("clean-up: %d %v", n, err)
+	}
+	if _, err := NewVacationRepo(pgPool(t)).Get(ctx, onlyB.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("vacation without servers kept: %v", err)
 	}
 }
 
@@ -170,7 +370,7 @@ func TestVacationKeepsStreak(t *testing.T) {
 		t.Fatalf("without vacation: %d %d", db, page)
 	}
 	// Set a vacation that already ended straight in the table: the API refuses to set those.
-	if _, err := NewVacationRepo(pgPool(t)).Set(ctx, domain.Vacation{UserDiscordID: user1, From: day("2026-10-28"), To: day("2026-11-04"), SetByDiscordID: user1}, false, day("2026-11-05")); err != nil {
+	if _, err := NewVacationRepo(pgPool(t)).Add(ctx, domain.Vacation{UserDiscordID: user1, Everywhere: true, From: day("2026-10-28"), To: day("2026-11-04"), SetByDiscordID: user1}, false, day("2026-11-05")); err != nil {
 		t.Fatal(err)
 	}
 	if db, page := streak(); db != 4 || page != 4 {
@@ -216,10 +416,14 @@ func TestResumeEndsVacations(t *testing.T) {
 	owner := domain.Viewer{DiscordID: admin}
 	set := func() {
 		t.Helper()
-		if _, err := svc.SetMemberOwnVacation(ctx, guildA, user2, day("2026-11-04"), day("2026-11-10")); err != nil {
+		// Each round starts from scratch: the earlier rounds' vacations would overlap.
+		if _, err := pgPool(t).Exec(ctx, `DELETE FROM vacations`); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.SetGuildVacation(ctx, owner, guildA, user2, day("2026-11-20"), day("2026-11-25")); err != nil {
+		if _, err := NewVacationRepo(pgPool(t)).Add(ctx, domain.Vacation{UserDiscordID: user2, Everywhere: true, From: day("2026-11-04"), To: day("2026-11-10"), SetByDiscordID: user2}, false, day("2026-11-04")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.AddGuildVacation(ctx, owner, guildA, user2, day("2026-11-20"), day("2026-11-25")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +445,7 @@ func TestResumeEndsVacations(t *testing.T) {
 	// Before the survey: the vacation ends yesterday and today's survey reaches them.
 	set()
 	ended, err := svc.EndMemberVacations(ctx, guildA, user2)
-	if err != nil || len(ended) != 1 || ended[0].GuildDiscordID != "" || !ended[0].To.Equal(day("2026-11-10")) {
+	if err != nil || len(ended) != 1 || !ended[0].Everywhere || !ended[0].To.Equal(day("2026-11-10")) {
 		t.Fatalf("resume during a vacation: %+v %v", ended, err)
 	}
 	if r := recipients(t, svc, guildA, usecase.MembersSurvey); !r[user2] {
@@ -277,7 +481,7 @@ func TestResumeEndsVacations(t *testing.T) {
 
 	// One starting today: removed before the survey, kept for today after it.
 	clock.now = time.Date(2026, 11, 9, 8, 0, 0, 0, time.UTC) // Monday morning
-	if _, err := svc.SetMemberOwnVacation(ctx, guildA, user2, day("2026-11-09"), day("2026-11-12")); err != nil {
+	if _, err := svc.AddUserVacation(ctx, user2, everywhere("2026-11-09", "2026-11-12")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.EndMemberVacations(ctx, guildA, user2); err != nil {
@@ -287,7 +491,7 @@ func TestResumeEndsVacations(t *testing.T) {
 		t.Fatalf("one starting today, resumed in the morning, is gone: %+v", vs)
 	}
 	sent(day("2026-11-09"))
-	if _, err := svc.SetMemberOwnVacation(ctx, guildA, user2, day("2026-11-09"), day("2026-11-12")); err != nil {
+	if _, err := svc.AddUserVacation(ctx, user2, everywhere("2026-11-09", "2026-11-12")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.EndMemberVacations(ctx, guildA, user2); err != nil {
@@ -299,7 +503,7 @@ func TestResumeEndsVacations(t *testing.T) {
 }
 
 // «My evolution» gets the days the survey went out since the person joined, and their days off,
-// replaced ones included, while the vacations page only shows the current ones.
+// removed ones included, while the vacations page only shows the current ones.
 func TestEvolutionSurveyDaysAndVacationHistory(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC) // a Friday
@@ -327,13 +531,18 @@ func TestEvolutionSurveyDaysAndVacationHistory(t *testing.T) {
 	}
 	answerOn(t, svc, clock, guildA, user1, day("2026-11-05"), domain.MoodGood)
 
-	// A vacation that started before the API's today, replaced by a later one: its days gone stay.
+	// A vacation that started before the API's today, then removed: its days gone stay.
 	vacations := NewVacationRepo(pool)
-	if _, err := vacations.Set(ctx, domain.Vacation{UserDiscordID: user1, From: day("2026-11-02"), To: day("2026-11-08"), SetByDiscordID: user1}, false, day("2026-11-01")); err != nil {
+	started, err := vacations.Add(ctx, domain.Vacation{UserDiscordID: user1, Everywhere: true, From: day("2026-11-02"), To: day("2026-11-08"), SetByDiscordID: user1}, false, day("2026-11-01"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	me := domain.Viewer{DiscordID: user1}
-	if _, err := svc.SetMyVacation(ctx, me, day("2026-11-12"), day("2026-11-13")); err != nil {
+	if err := svc.DeleteMyVacation(ctx, me, started.ID); err != nil {
+		t.Fatal(err)
+	}
+	later, err := svc.AddMyVacation(ctx, me, everywhere("2026-11-12", "2026-11-13"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if vs, err := svc.MyVacations(ctx, me); err != nil || len(vs) != 1 || !vs[0].From.Equal(day("2026-11-12")) {
@@ -356,10 +565,10 @@ func TestEvolutionSurveyDaysAndVacationHistory(t *testing.T) {
 	}
 
 	// Removing the current one keeps the history too, and it can't be removed twice.
-	if err := svc.DeleteMyVacation(ctx, me, ""); err != nil {
+	if err := svc.DeleteMyVacation(ctx, me, later.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteMyVacation(ctx, me, ""); !errors.Is(err, domain.ErrNotFound) {
+	if err := svc.DeleteMyVacation(ctx, me, later.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
 	}
 	if vs, _ := svc.MyVacations(ctx, me); len(vs) != 0 {
